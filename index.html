@@ -73,8 +73,25 @@ function startDaily(){if(state.practice&&!state.practice.finished){newPage('quiz
 function refs(q){return q.refs.map(([s,p,n])=>`《${sourceNames[s]}》第 ${p} 頁${s===1?'・講義改編':`・第 ${n} 題`}`).join(' ／ ')}
 function feedback(q,a){const right=a===q.ans;return `<div class="feedback ${right?'':'bad'}" aria-live="polite"><b>${right?'答對了':'正解是選項 '+(q.ans+1)}${right?' · 解題重點':''}</b>${!right?`<p>正確選項　${esc(q.opts[q.ans])}</p>`:''}<p>${esc(q.exp)}</p><small class="source">${esc(refs(q))}<br>依教材版本計分</small></div>`}
 function options(q,a,reveal,act){return q.opts.map((o,i)=>`<button class="opt ${reveal&&i===q.ans?'good':a===i?(reveal?'bad':'sel'):''}" data-act="${act}" data-v="${i}" data-q="${q.id}" ${reveal?'disabled':`aria-pressed="${i===a}"`}><span class="key">${i+1}</span><span>${esc(o)}</span>${reveal&&i===q.ans?`<span class="check">${icon('check',16)}</span>`:''}</button>`).join('')}
-function quiz(){const p=state.practice;if(!p)return practicePage();if(p.finished)return practiceFinish();const q=byId.get(p.ids[p.index]),a=p.responses[q.id],done=Number.isInteger(a);
- return title(p.name,'逐題練習',button('暫停練習','home','outline'))+`<article class="question"><div class="between">${tag(subjects[q.sub])}<span class="sup">第 ${p.index+1} / ${p.ids.length} 題</span></div>${track(Object.keys(p.responses).length/p.ids.length*100)}<h2 class="qtitle">${esc(q.stem)}</h2>${options(q,a,done,'practiceAnswer')}${done?feedback(q,a):''}<div class="panelactions"><span class="sup">${done?'本題作答已記錄':'選擇一個答案以查看解析'}</span>${done?endButton(p.index===p.ids.length-1?'查看練習成果':'下一題','nextPractice'):''}</div></article>`}
+function quiz(){
+ const practice=state.practice;
+ if(!practice)return practicePage();
+ if(practice.finished)return practiceFinish();
+ const question=byId.get(practice.ids[practice.index]);
+ const answer=practice.responses[question.id];
+ const answered=Number.isInteger(answer);
+ const last=practice.index===practice.ids.length-1;
+ const previous=practice.index>0?button('上一題','prevPractice','outline','',question.id):'';
+ const next=answered?endButton(last?'查看練習成果':'下一題','nextPractice','btn',question.id):'';
+ return title(practice.name,'逐題練習',button('暫停練習','home','outline'))+`<article class="question">
+  <div class="between">${tag(subjects[question.sub])}<span class="sup">第 ${practice.index+1} / ${practice.ids.length} 題</span></div>
+  ${track(Object.keys(practice.responses).length/practice.ids.length*100)}
+  <h2 class="qtitle">${esc(question.stem)}</h2>
+  ${options(question,answer,answered,'practiceAnswer')}
+  ${answered?feedback(question,answer):''}
+  <div class="panelactions"><span class="sup">${answered?'你選了選項 '+(answer+1):'選擇一個答案以查看解析'}</span><div class="actions">${previous}${next}</div></div>
+ </article>`
+}
 function practiceFinish(){const p=state.practice;if(!p)return practicePage();const correct=p.ids.filter(id=>byId.get(id).ans===p.responses[id]).length;
  return title('練習成果',p.name)+`<section class="panel"><div class="empty"><div class="tile">${icon('check',24)}</div><h3>完成這組練習</h3><div class="big">${correct} / ${p.ids.length}</div><p>答對 ${correct} 題，答錯 ${p.ids.length-correct} 題。</p><div class="actions">${button('回學習總覽','home','outline')}${correct<p.ids.length?button('重練本次錯題','retryPractice'):button('再練一組','daily')}</div></div></section>`}
 const sourceMeta=q=>`${subjects[q.sub]} · ${q.ch} · 教材 ${q.refs[0][0]}，第 ${q.refs[0][1]} 頁`;
@@ -146,7 +163,7 @@ function withProgressLock(fn){
  if(storageOK&&navigator.locks?.request)return navigator.locks.request(key,run).catch(err=>{if(err.name==='SecurityError')return run();throw err});
  return run()
 }
-const progressActions=new Set(['saveGoal','daily','startCustom','replacePractice','practiceAnswer','nextPractice','retryPractice','range','one','reviewWrong','beginExam','nextStage','examAnswer','jump','examPrev','examNext','seal','applyImport']);
+const progressActions=new Set(['saveGoal','daily','startCustom','replacePractice','practiceAnswer','prevPractice','nextPractice','retryPractice','range','one','reviewWrong','beginExam','nextStage','examAnswer','jump','examPrev','examNext','seal','applyImport']);
 document.addEventListener('click',ev=>{
  const b=ev.target.closest('[data-act]');if(!b||b.disabled)return;ev.preventDefault();
  if(progressActions.has(b.dataset.act))withProgressLock(()=>{if(b.isConnected)handleAction(b)});
@@ -166,7 +183,22 @@ function handleAction(b){
  case 'resumePractice':newPage('quiz');break;
  case 'replacePractice':if(pendingPractice){const f=pendingPractice;pendingPractice=null;f()}break;
  case 'practiceAnswer':{const p=state.practice,id=b.dataset.q,a=Number(v);if(!p||p.finished||id!==p.ids[p.index]||Object.hasOwn(p.responses,id))break;p.responses[id]=a;state.events.push({id,a,time:Date.now(),mode:'practice'});write();render();break}
- case 'nextPractice':{const p=state.practice;if(!p||!Object.hasOwn(p.responses,p.ids[p.index]))break;if(p.index===p.ids.length-1){p.finished=true;write();newPage('finish')}else{p.index++;write();newPage('quiz')}break}
+ case 'prevPractice':
+ case 'nextPractice':{
+  const practice=state.practice;
+  if(!practice||practice.finished||v!==practice.ids[practice.index])break;
+  if(act==='prevPractice'){
+   if(practice.index===0)break;
+   practice.index--;
+  }else{
+   if(!Object.hasOwn(practice.responses,v))break;
+   if(practice.index===practice.ids.length-1)practice.finished=true;
+   else practice.index++;
+  }
+  write();
+  newPage(practice.finished?'finish':'quiz');
+  break;
+ }
  case 'retryPractice':{const p=state.practice;startPractice(p.ids.filter(id=>p.responses[id]!==byId.get(id).ans).map(id=>byId.get(id)),p.ids.length,'本次錯題複習');break}
  case 'subject':case 'filterSubject':selectSubject(v);break;
  case 'range':{const list=bank.filter(q=>(!subject||q.sub===subject)&&(!chapter||q.ch===chapter)&&(!search||[q.stem,...q.opts].join(' ').includes(search)));startPractice(list,state.goal,chapter||subjects[subject]||'題庫練習');break}
